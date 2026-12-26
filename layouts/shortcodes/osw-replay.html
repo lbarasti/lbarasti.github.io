@@ -1,0 +1,114 @@
+{{- $id := printf "osw-replay-%d" .Ordinal -}}
+{{- $src := .Get "src" -}}
+{{- $run := .Get "run" | default "" -}}
+{{- $tick := .Get "tick" -}}
+{{- $title := .Get "title" | default "OpenSimWorks LMAPF replay" -}}
+{{- $caption := .Get "caption" | default "" -}}
+{{- $customPlayer := .Get "player" -}}
+{{- $player := $customPlayer | default "https://open-sim-works.pages.dev/embed" -}}
+{{- $localPreview := and hugo.IsServer $tick (not $customPlayer) -}}
+{{- if not (.Page.Scratch.Get "oswReplayStyle") -}}
+  {{- .Page.Scratch.Set "oswReplayStyle" true -}}
+<style>
+.osw-replay-figure { margin: 1.5rem 0; }
+.osw-replay-container {
+  container: osw-replay / inline-size;
+  border: 1px solid #d9e2ec;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #0b1220;
+}
+.osw-replay-frame {
+  display: block;
+  width: 100%;
+  height: 480px;
+  border: 0;
+}
+@container osw-replay (max-width: 980px) {
+  .osw-replay-frame { height: 900px; }
+}
+.osw-replay-error {
+  padding: 1rem;
+  color: #f87171;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85rem;
+}
+</style>
+{{- end -}}
+<figure class="osw-replay-figure">
+  <div class="osw-replay-container" id="{{ $id }}-container">
+    <iframe
+      id="{{ $id }}"
+      class="osw-replay-frame"
+      title="{{ $title }}"
+      width="100%"
+      height="480"
+    ></iframe>
+  </div>
+  {{- with $caption }}
+  <figcaption>{{ . | markdownify }}</figcaption>
+  {{- end }}
+</figure>
+<script type="module">
+  const container = document.getElementById({{ printf "%s-container" $id | jsonify | safeJS }});
+  const frame = document.getElementById({{ $id | jsonify | safeJS }});
+  const hostedPlayer = new URL({{ $player | jsonify | safeJS }});
+  const src = {{ $src | jsonify | safeJS }};
+  const runId = {{ $run | jsonify | safeJS }};
+
+  let started = false;
+  async function loadReplay() {
+    if (started) return;
+    started = true;
+    try {
+      let player = hostedPlayer;
+      {{- if $localPreview }}
+      const previewPlayer = new URL("http://localhost:4178/embed.html");
+      try {
+        const preview = await fetch(previewPlayer, {
+          method: "HEAD",
+          signal: AbortSignal.timeout(1500),
+        });
+        if (preview.ok) player = previewPlayer;
+      } catch {
+        // The local Workbench preview is optional.
+      }
+      {{- end }}
+      const ready = new Promise((resolve) =>
+        frame.addEventListener("load", resolve, { once: true })
+      );
+      frame.src = player.href;
+      const response = await fetch(src);
+      if (!response.ok) throw new Error(`HTTP ${response.status} loading ${src}`);
+      const recording = await response.json();
+      await ready;
+      const message = runId
+        ? { type: "osw:replay", recording, runId }
+        : { type: "osw:replay", recording };
+      {{- with $tick }}
+      message.tick = {{ int . }};
+      {{- end }}
+      frame.contentWindow.postMessage(message, player.origin);
+    } catch (error) {
+      const note = document.createElement("p");
+      note.className = "osw-replay-error";
+      note.textContent = `Could not load replay: ${error instanceof Error ? error.message : String(error)}`;
+      container.replaceChildren(note);
+    }
+  }
+
+  if ("IntersectionObserver" in window) {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect();
+          loadReplay();
+        }
+      },
+      { rootMargin: "400px 0px" }
+    );
+    observer.observe(container);
+  } else {
+    loadReplay();
+  }
+</script>

@@ -2,3 +2,4 @@ public/
 .DS_Store
 lib/
 .hugo_build.lock
+resources/
